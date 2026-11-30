@@ -11,6 +11,7 @@ from .xml_io import (
     convert_ios_placeholders,
     has_ios_placeholder,
     is_wrapped_in_quotes,
+    normalize_translation,
     parse_strings_xml,
     placeholders,
     write_strings_xml,
@@ -85,8 +86,12 @@ def push(config: dict) -> dict:
             val = xml_tr.get(key, "")
             if not val:
                 return ""
-            if val == (source_meta[key].value or ""):
+            src_val = source_meta[key].value or ""
+            if val == src_val:
                 return ""  # equal to source => fallback copy, not a translation
+            val = normalize_translation(val, src_val)
+            if val == normalize_translation(src_val, src_val):
+                return ""
             return val
 
         for k in existing:
@@ -102,6 +107,7 @@ def push(config: dict) -> dict:
         missing = 0
         backfilled = 0
         updated = 0
+        cleaned = 0
         for key in source_order:
             src_entry = source_meta[key]
             sheet_val = existing[key].value if key in existing else ""
@@ -122,8 +128,11 @@ def push(config: dict) -> dict:
                         updated += 1
                 else:
                     # No real xml translation (missing or a source-equal fallback)
-                    # -> keep whatever the sheet already has, never clobber it.
-                    value = sheet_val
+                    # -> keep whatever the sheet already has, never clobber it,
+                    # but clean outer quotes / stray edge spaces out of the cell.
+                    value = normalize_translation(sheet_val, src_entry.value or "")
+                    if value != sheet_val:
+                        cleaned += 1
 
             merged.append(Row(key=key, value=value))
             if value:
@@ -135,11 +144,14 @@ def push(config: dict) -> dict:
             warnings.append(f"[{locale}] backfilled {backfilled} translation(s) from xml into empty sheet cells")
         if updated:
             warnings.append(f"[{locale}] updated {updated} existing sheet cell(s) from changed xml translations")
+        if cleaned:
+            warnings.append(f"[{locale}] cleaned outer quotes / edge spaces in {cleaned} sheet cell(s)")
 
         sc.replace_all(locale, merged)
         summary[locale] = {
             "total": len(merged), "translated": translated,
             "missing": missing, "backfilled": backfilled, "updated": updated,
+            "cleaned": cleaned,
         }
 
     return {"op": "push", "summary": summary, "warnings": warnings}
@@ -223,7 +235,8 @@ def pull(config: dict) -> dict:
             r = rows.get(key)
             if r and r.value:
                 entries.append(StringEntry(
-                    key=key, kind="string", value=r.value,
+                    key=key, kind="string",
+                    value=normalize_translation(r.value, src_entry.value or ""),
                     comment=src_entry.comment, translatable=True,
                 ))
                 translated += 1
@@ -256,9 +269,10 @@ def validate(config: dict, strict: bool = False) -> Tuple[dict, int]:
       - placeholder mismatch, including a translation that has placeholders
         while its source has none;
       - an iOS placeholder ("%@", "%1$@") in a translation;
-      - a translation wrapped in quotes as a whole ("…") when its source is
-        not. When the source is quoted too (Android quoting to keep spaces,
-        mirrored into the sheet by push) it is only a warning: pull unwraps it.
+    Warnings only (pull and push repair them, so they never block a PR):
+      - a translation wrapped in quotes as a whole ("…"), or with leading /
+        trailing spaces its source doesn't keep. pull writes the cleaned value
+        and the next push writes it back to the sheet.
     Soft (fail only in --strict): missing translations, keys in the sheet that
     are no longer in the source xml.
     New-in-PR keys never fail: post-merge push will add them.
@@ -291,6 +305,7 @@ def validate(config: dict, strict: bool = False) -> Tuple[dict, int]:
         missing = 0
         new_in_pr = 0
         mirrored_quotes: List[str] = []
+        cleaned: List[str] = []
         for k, src_e in src_strings.items():
             r = rows.get(k)
             if r is None:
@@ -306,14 +321,10 @@ def validate(config: dict, strict: bool = False) -> Tuple[dict, int]:
                     f"[{locale}] iOS placeholder %@ in {k!r}: use Android %s / %1$s "
                     f"(value={r.value!r})"
                 )
-            if is_wrapped_in_quotes(r.value):
-                if is_wrapped_in_quotes(src_e.value or ""):
-                    mirrored_quotes.append(k)
-                else:
-                    errors.append(
-                        f"[{locale}] {k!r} is wrapped in quotes but its source is not; "
-                        f"remove the outer quotes in the sheet (value={r.value!r})"
-                    )
+            if is_wrapped_in_quotes(r.value) and is_wrapped_in_quotes(src_e.value or ""):
+                mirrored_quotes.append(k)
+            elif normalize_translation(r.value, src_e.value or "") != convert_ios_placeholders(r.value):
+                cleaned.append(k)
             src_ph = placeholders(src_e.value or "")
             # Compare what pull will write: %@ is converted to %s there.
             tgt_ph = placeholders(convert_ios_placeholders(r.value))
@@ -330,6 +341,12 @@ def validate(config: dict, strict: bool = False) -> Tuple[dict, int]:
             warnings.append(
                 f"[{locale}] {len(mirrored_quotes)} quoted value(s) matching quoted source "
                 f"(pull removes the quotes): {', '.join(sorted(mirrored_quotes))}"
+            )
+        if cleaned:
+            warnings.append(
+                f"[{locale}] {len(cleaned)} value(s) with outer quotes or edge spaces the "
+                f"source doesn't have (pull cleans them, next push fixes the sheet): "
+                f"{', '.join(sorted(cleaned))}"
             )
         if removed:
             msg = (f"[{locale}] {len(removed)} key(s) in sheet not in source xml "

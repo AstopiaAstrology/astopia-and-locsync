@@ -220,6 +220,38 @@ def clean_value(s: str) -> str:
     return convert_ios_placeholders(unwrap_quotes(s))
 
 
+def _source_edges(source: str) -> Tuple[bool, bool]:
+    """(keeps_leading, keeps_trailing) whitespace on screen for a source value.
+
+    Android drops edge whitespace unless the value is quoted, so only a quoted
+    source ("Danışmanlarımıza ") really keeps it.
+    """
+    if not is_wrapped_in_quotes(source or ""):
+        return False, False
+    inner = unwrap_quotes(source)
+    return inner != inner.lstrip(), inner != inner.rstrip()
+
+
+def normalize_translation(value: str, source: str) -> str:
+    """Clean a translation and give it the source's edge whitespace rules.
+
+    Translators copy the quoted-with-trailing-space form ("Rapports ") into
+    rows whose source has neither, and push used to mirror Android quoting into
+    the sheet. Spacing around a string belongs to the source (the code joins
+    the parts), so a translation keeps leading/trailing whitespace only where
+    the source keeps it. Missing whitespace is never added.
+    """
+    if not value:
+        return value or ""
+    out = clean_value(value)
+    keep_lead, keep_trail = _source_edges(source)
+    if not keep_lead:
+        out = out.lstrip()
+    if not keep_trail:
+        out = out.rstrip()
+    return out
+
+
 def _looks_like_xml_markup(s: str) -> bool:
     return "<" in s and ">" in s
 
