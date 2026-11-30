@@ -1,0 +1,25 @@
+locsync/xml_io.py
+  s_04b13e048f3bcd::t_63a4c63a9eba25 223-254
+README.md
+  s_04b13e048f3bcd::t_7bcb0acadb10e0 32,38-41,49-50
+locsync/core.py
+  s_04b13e048f3bcd::t_5a6de6e4fed486 14,89-90,92-94,110,131-135,147-148,154,238-239,272-275,308,324-327,345-350
+tests/test_sheet_values.py
+  s_04b13e048f3bcd::t_bc03d2e0ddfaca 17-18,28,41,46-48,100-124,156,167-169,216-261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "034f6226dc84c5680d9a19ed2a33819725977845",
+  "prompts": {},
+  "sessions": {
+    "s_04b13e048f3bcd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c673f28b-0f93-461e-ace7-4fe47def39a8",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "utku glsvn <utku.glsvn@gmail.com>"
+    }
+  }
+}
